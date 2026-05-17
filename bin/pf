@@ -1,0 +1,212 @@
+#!/usr/bin/env bash
+# Portfolio Workflows CLI
+# Usage: pf <command> [args]
+#
+# Commands:
+#   pf refresh [--date YYYY-MM-DD] [--profile NAME] [--confirm-write]
+#   pf sync --input JSON [--date YYYY-MM-DD]
+#   pf analyze [--date YYYY-MM-DD] [--market-context PATH]
+#   pf init [--profile NAME]
+#   pf help
+
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SCRIPTS_DIR="$SCRIPT_DIR/../scripts"
+PROFILE="${PORTFOLIO_WORKFLOWS_PROFILE:-default}"
+PORTFOLIO_DIR="${PORTFOLIO_WORKFLOWS_PORTFOLIO_DIR:-}"
+
+# Resolve portfolio dir
+resolve_portfolio_dir() {
+    if [ -n "$PORTFOLIO_DIR" ]; then
+        echo "$PORTFOLIO_DIR"
+    elif [ -d "$HOME/.agents/data/portfolio-workflows/$PROFILE/portfolio" ]; then
+        echo "$HOME/.agents/data/portfolio-workflows/$PROFILE/portfolio"
+    else
+        echo "$HOME/.agents/data/portfolio-workflows/default/portfolio"
+    fi
+}
+
+cmd_refresh() {
+    local date confirm output_format explicit_dir
+    date=$(date +%Y-%m-%d)
+    confirm=""
+    output_format="summary"
+    explicit_dir=""
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --date)
+                date="$2"
+                shift 2
+                ;;
+            --confirm-write)
+                confirm="--confirm-write"
+                shift
+                ;;
+            --profile)
+                PROFILE="$2"
+                shift 2
+                ;;
+            --output-format)
+                output_format="$2"
+                shift 2
+                ;;
+            --portfolio-dir)
+                explicit_dir="$2"
+                shift 2
+                ;;
+            *)
+                shift
+                ;;
+        esac
+    done
+
+    if [ -z "$explicit_dir" ]; then
+        explicit_dir=$(resolve_portfolio_dir)
+    fi
+    python3 "$SCRIPTS_DIR/refresh_portfolio.py" \
+        --date "$date" \
+        --portfolio-dir "$explicit_dir" \
+        --output-format "$output_format" \
+        $confirm
+}
+
+cmd_sync() {
+    local input date
+    input=""
+    date=$(date +%Y-%m-%d)
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --input)
+                input="$2"
+                shift 2
+                ;;
+            --date)
+                date="$2"
+                shift 2
+                ;;
+            --profile)
+                PROFILE="$2"
+                shift 2
+                ;;
+            *)
+                shift
+                ;;
+        esac
+    done
+
+    if [ -z "$input" ]; then
+        echo "Error: --input JSON is required"
+        exit 1
+    fi
+
+    local dir
+    dir=$(resolve_portfolio_dir)
+    python3 "$SCRIPTS_DIR/holdings_sync.py" \
+        --input "$input" \
+        --date "$date" \
+        --portfolio-dir "$dir"
+}
+
+cmd_analyze() {
+    local date market_context portfolio_dir_arg
+    date=$(date +%Y-%m-%d)
+    market_context=""
+    portfolio_dir_arg=""
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --date)
+                date="$2"
+                shift 2
+                ;;
+            --market-context)
+                market_context="--market-context $2"
+                shift 2
+                ;;
+            --profile)
+                PROFILE="$2"
+                shift 2
+                ;;
+            --portfolio-dir)
+                portfolio_dir_arg="--portfolio-dir $2"
+                shift 2
+                ;;
+            *)
+                shift
+                ;;
+        esac
+    done
+
+    local resolved_dir
+    resolved_dir=$(resolve_portfolio_dir)
+    python3 "$SCRIPTS_DIR/portfolio_analysis.py" \
+        --date "$date" \
+        --portfolio-dir "$resolved_dir" \
+        $market_context
+}
+
+cmd_init() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --profile)
+                PROFILE="$2"
+                shift 2
+                ;;
+            *)
+                shift
+                ;;
+        esac
+    done
+
+    python3 "$SCRIPTS_DIR/init_portfolio.py" --profile "$PROFILE"
+}
+
+cmd_help() {
+    echo "Portfolio Workflows CLI"
+    echo ""
+    echo "Usage: pf <command> [args]"
+    echo ""
+    echo "Commands:"
+    echo "  pf refresh [--date YYYY-MM-DD] [--profile NAME] [--confirm-write]"
+    echo "  pf sync --input JSON [--date YYYY-MM-DD]"
+    echo "  pf analyze [--date YYYY-MM-DD] [--market-context PATH]"
+    echo "  pf init [--profile NAME]"
+    echo "  pf help"
+    echo ""
+    echo "Environment variables:"
+    echo "  PORTFOLIO_WORKFLOWS_PROFILE      default profile name (default: default)"
+    echo "  PORTFOLIO_WORKFLOWS_PORTFOLIO_DIR  explicit portfolio directory"
+}
+
+case "$1" in
+    refresh)
+        shift
+        cmd_refresh "$@"
+        ;;
+    sync)
+        shift
+        cmd_sync "$@"
+        ;;
+    analyze)
+        shift
+        cmd_analyze "$@"
+        ;;
+    init)
+        shift
+        cmd_init "$@"
+        ;;
+    help|--help|-h)
+        cmd_help
+        ;;
+    "")
+        cmd_help
+        ;;
+    *)
+        echo "Unknown command: $1"
+        echo "Run 'pf help' for usage"
+        exit 1
+        ;;
+esac
